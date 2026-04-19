@@ -216,6 +216,33 @@ public class JChatMind {
         pendingChatMessages.clear();
     }
 
+    private List<Message> getSanitizedMemory() {
+        List<Message> sanitizedMessages = new ArrayList<>();
+        boolean expectingToolResponses = false;
+
+        for (Message message : this.chatMemory.get(this.chatSessionId)) {
+            if (message instanceof ToolResponseMessage) {
+                if (!expectingToolResponses) {
+                    log.warn("Skipping orphan tool response in chat memory window");
+                    continue;
+                }
+                sanitizedMessages.add(message);
+                continue;
+            }
+
+            sanitizedMessages.add(message);
+
+            if (message instanceof AssistantMessage assistantMessage) {
+                List<AssistantMessage.ToolCall> toolCalls = assistantMessage.getToolCalls();
+                expectingToolResponses = toolCalls != null && !toolCalls.isEmpty();
+            } else {
+                expectingToolResponses = false;
+            }
+        }
+
+        return sanitizedMessages;
+    }
+
     // thinkPrompt 应该放到 system 中还是
     private boolean think() {
         String thinkPrompt = """
@@ -232,7 +259,7 @@ public class JChatMind {
         // 又能够避免将 thinkPrompt 加入到聊天记录中
         Prompt prompt = Prompt.builder()
                 .chatOptions(this.chatOptions)
-                .messages(this.chatMemory.get(this.chatSessionId))
+                .messages(getSanitizedMemory())
                 .build();
 
         this.lastChatResponse = this.chatClient
@@ -271,7 +298,7 @@ public class JChatMind {
         }
 
         Prompt prompt = Prompt.builder()
-                .messages(this.chatMemory.get(this.chatSessionId))
+                .messages(getSanitizedMemory())
                 .chatOptions(this.chatOptions)
                 .build();
 

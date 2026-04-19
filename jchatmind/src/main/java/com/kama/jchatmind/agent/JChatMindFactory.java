@@ -79,8 +79,9 @@ public class JChatMindFactory {
     private List<Message> loadMemory(String chatSessionId) {
         int messageLength = agentConfig.getChatOptions().getMessageLength();
         List<ChatMessageDTO> chatMessages = chatMessageFacadeService.getChatMessagesBySessionIdRecently(chatSessionId, messageLength);
+        List<ChatMessageDTO> sanitizedMessages = sanitizeChatMessages(chatMessages);
         List<Message> memory = new ArrayList<>();
-        for (ChatMessageDTO chatMessageDTO : chatMessages) {
+        for (ChatMessageDTO chatMessageDTO : sanitizedMessages) {
             switch (chatMessageDTO.getRole()) {
                 case SYSTEM:
                     if (!StringUtils.hasLength(chatMessageDTO.getContent())) continue;
@@ -113,6 +114,40 @@ public class JChatMindFactory {
             }
         }
         return memory;
+    }
+
+    private List<ChatMessageDTO> sanitizeChatMessages(List<ChatMessageDTO> chatMessages) {
+        List<ChatMessageDTO> sanitizedMessages = new ArrayList<>();
+        boolean expectingToolResponses = false;
+
+        for (ChatMessageDTO chatMessageDTO : chatMessages) {
+            switch (chatMessageDTO.getRole()) {
+                case TOOL:
+                    if (!expectingToolResponses) {
+                        log.warn("跳过孤立的 tool 消息，messageId={}", chatMessageDTO.getId());
+                        continue;
+                    }
+                    sanitizedMessages.add(chatMessageDTO);
+                    break;
+                case ASSISTANT:
+                    sanitizedMessages.add(chatMessageDTO);
+                    expectingToolResponses = chatMessageDTO.getMetadata() != null
+                            && chatMessageDTO.getMetadata().getToolCalls() != null
+                            && !chatMessageDTO.getMetadata().getToolCalls().isEmpty();
+                    break;
+                case USER:
+                case SYSTEM:
+                    sanitizedMessages.add(chatMessageDTO);
+                    expectingToolResponses = false;
+                    break;
+                default:
+                    sanitizedMessages.add(chatMessageDTO);
+                    expectingToolResponses = false;
+                    break;
+            }
+        }
+
+        return sanitizedMessages;
     }
 
     private AgentDTO toAgentConfig(Agent agent) {
